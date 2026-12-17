@@ -128,7 +128,7 @@
 .tnw-admin .tnw-settings-grid {
 	display: grid;
 	gap: 16px;
-	grid-template-columns: repeat(2, minmax(0, 1fr));
+	grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .tnw-admin .tnw-field {
@@ -255,6 +255,7 @@
 .tnw-admin .button-primary {
 	border-color: var(--tnw-accent);
 	background: var(--tnw-accent);
+	margin-top: 8px;
 }
 
 .tnw-admin .button-primary:is(:hover, :focus, :active) {

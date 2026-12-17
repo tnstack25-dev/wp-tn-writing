@@ -1,0 +1,39 @@
+name: Package WordPress plugin
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to package
+        required: true
+permissions:
+  contents: write
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+          persist-credentials: false
+      - name: Build installable ZIP from the release tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v?([0-9]+\.[0-9]+\.[0-9]+)$ ]]
+          version="${BASH_REMATCH[1]}"
+          mkdir -p "$RUNNER_TEMP/package/tn-writing"
+          cp -r admin assets includes tn-writing.php readme.txt LICENSE "$RUNNER_TEMP/package/tn-writing/"
+          cd "$RUNNER_TEMP/package"
+          sed -i -E "s/^( \* Version: ).*/\1$version/" tn-writing/tn-writing.php
+          sed -i -E "s/^(Stable tag: ).*/\1$version/" tn-writing/readme.txt
+          while IFS= read -r -d '' file; do php -l "$file"; done < <(find tn-writing -name '*.php' -print0)
+          zip -qr "$RUNNER_TEMP/tn-writing.zip" tn-writing
+          unzip -tq "$RUNNER_TEMP/tn-writing.zip"
+      - name: Attach package to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/tn-writing.zip" --repo "$GITHUB_REPOSITORY" --clobber

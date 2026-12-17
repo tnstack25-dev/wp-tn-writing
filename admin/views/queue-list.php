@@ -42,7 +42,11 @@ defined( 'ABSPATH' ) || exit;
 					<tbody>
 						<?php foreach ( $jobs as $job ) : ?>
 							<tr<?php if ( $selected === (int) $job->id ) : ?> class="tnw-selected-job"<?php endif; ?>>
-								<th scope="row"><?php echo esc_html( $job->topic ); ?></th>
+								<th scope="row"><?php echo esc_html( $job->topic ); ?>
+									<?php if ( $job->scheduled_at ) : ?>
+										<p class="description"><?php printf( esc_html__( 'Lịch viết tự động · %s', 'tn-writing' ), esc_html( get_date_from_gmt( $job->scheduled_at, get_option( 'date_format' ) . ' H:i' ) ) ); ?></p>
+									<?php endif; ?>
+								</th>
 								<td><?php echo esc_html( $providers[ $job->provider ]['label'] ?? $job->provider ); ?></td>
 								<td>
 									<?php

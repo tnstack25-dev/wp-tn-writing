@@ -17,6 +17,7 @@ final class Admin {
 		add_action( 'admin_enqueue_scripts', array( self::class, 'enqueue_styles' ) );
 		add_action( 'admin_init', array( Settings::class, 'register' ) );
 		add_action( 'admin_post_tnw_enqueue', array( self::class, 'enqueue' ) );
+		add_action( 'admin_post_tnw_batch', array( self::class, 'enqueue_batch' ) );
 		add_action( 'admin_post_tnw_change_job', array( self::class, 'change_job' ) );
 		add_action( 'admin_post_tnw_review_outline', array( self::class, 'review_outline' ) );
 		add_action( 'wp_ajax_tnw_enqueue', array( self::class, 'enqueue' ) );
@@ -30,7 +31,7 @@ final class Admin {
 	}
 
 	public static function menu(): void {
-		$queue_hook = add_menu_page( 'TN Writing', 'TN Writing', self::CAPABILITY, self::PAGE, array( self::class, 'queue_page' ), 'dashicons-edit-page' );
+		$queue_hook = add_menu_page( 'TN Writing', 'TN Writing', self::CAPABILITY, self::PAGE, array( self::class, 'queue_page' ), 'dashicons-edit-page', 5.1 );
 		self::$queue_hook = $queue_hook;
 		add_submenu_page( self::PAGE, __( 'Hàng đợi bài viết', 'tn-writing' ), __( 'Hàng đợi', 'tn-writing' ), self::CAPABILITY, self::PAGE, array( self::class, 'queue_page' ) );
 		$settings_hook = add_submenu_page( self::PAGE, __( 'Cài đặt TN Writing', 'tn-writing' ), __( 'Cài đặt', 'tn-writing' ), 'manage_options', self::SETTINGS_PAGE, array( self::class, 'settings_page' ) );
@@ -100,7 +101,7 @@ final class Admin {
 		if ( Queue::is_backing_off( $job ) ) {
 			return __( 'Chờ thử lại', 'tn-writing' );
 		}
-		if ( 'queued' === $job->status && ! $job->requested ) {
+		if ( 'queued' === $job->status && ( ! $job->requested || ( ! empty( $job->scheduled_at ) && $job->scheduled_at > gmdate( 'Y-m-d H:i:s' ) ) ) ) {
 			return __( 'Chờ đến lịch', 'tn-writing' );
 		}
 		return $labels[ $job->status ] ?? $job->status;
@@ -179,6 +180,13 @@ final class Admin {
 		$settings  = Settings::get();
 		$providers = Settings::providers();
 		require __DIR__ . '/views/settings.php';
+	}
+
+	public static function enqueue_batch(): void {
+		self::require_capability( self::CAPABILITY );
+		check_admin_referer( 'tnw_batch' );
+		$result = Queue::enqueue_batch( wp_unslash( $_POST ), get_current_user_id() );
+		self::redirect_with_notice( self::PAGE, $result, is_wp_error( $result ) ? '' : sprintf( __( 'Đã lên lịch %d bài, mỗi ngày một bài.', 'tn-writing' ), $result ) );
 	}
 
 	public static function enqueue(): void {

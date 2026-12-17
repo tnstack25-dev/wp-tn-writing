@@ -69,7 +69,7 @@ final class Provider_Client {
 		return $result;
 	}
 
-	public static function article( object $job, array $settings ) {
+	public static function section( object $job, array $settings, string $section, int $total ) {
 		$instructions = 'Bạn viết bản nháp cho một biên tập viên WordPress. '
 			. 'Dùng ngôn ngữ và giọng văn trong brief, bám ý định tìm kiếm và prompt của biên tập viên. '
 			. 'Tiêu đề nằm ở trường title, không lặp lại dưới dạng h1. Tổ chức bài bằng các đề mục h2/h3 và đoạn văn. '
@@ -78,10 +78,12 @@ final class Provider_Client {
 			. 'Ghi dữ kiện cần xác minh vào review_notes. Không đưa ghi chú biên tập vào nội dung công khai.';
 		$brief = self::brief( $job, $settings );
 		if ( 'article' === ( $job->stage ?? '' ) ) {
+			$brief['current_section'] = $section;
+			$brief['words'] = min( 700, max( 40, (int) ceil( $settings['words'] / $total ) ) );
 			$brief['approved_title'] = $job->outline_title;
 			$brief['approved_outline'] = $job->outline;
 			$instructions .= ' Dùng tiêu đề đã duyệt và triển khai theo thứ tự đề mục, phạm vi và các ý trong approved_outline. '
-				. 'Ưu tiên dàn ý đã duyệt khi có mâu thuẫn về bố cục với các yêu cầu ban đầu.';
+				. 'Chỉ viết current_section và các ý con, giữ nguyên tiêu đề và cấp đề mục. Các mục khác chỉ là ngữ cảnh. words là số từ mục tiêu riêng của mục này. Không lặp mở bài hoặc kết luận chung ở mỗi mục. excerpt và seo_description tóm tắt chủ đề toàn bài.';
 		}
 		$result = self::generate(
 			$job->provider,
@@ -89,7 +91,7 @@ final class Provider_Client {
 			$instructions,
 			wp_json_encode( $brief, JSON_UNESCAPED_UNICODE ),
 			self::ARTICLE_FIELDS,
-			'nghimmo' === $job->provider ? min( 10000, max( 4096, (int) $settings['words'] * 5 + 900 ) ) : 10000,
+			max( 4096, $brief['words'] * 6 + 1200 ),
 			'article'
 		);
 		if ( is_wp_error( $result ) ) {

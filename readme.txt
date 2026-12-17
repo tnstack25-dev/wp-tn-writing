@@ -1,7 +1,7 @@
 === TN Writing ===
 Requires at least: 6.2
 Requires PHP: 7.4
-Stable tag: 1.3.2
+Stable tag: 1.8.0
 License: GPLv2 or later
 
 Tạo bản nháp WordPress từ chủ đề bằng OpenAI, Claude hoặc Gemini.
@@ -31,6 +31,21 @@ API nhận brief, tư liệu, thiết lập viết và dàn ý gợi ý hoặc d
 Khi tắt plugin, lịch xử lý được gỡ. Hàng đợi, cài đặt và các bài viết được giữ lại để có thể tiếp tục khi kích hoạt lại.
 
 == Changelog ==
+
+= 1.8.0 =
+* Nhận bản cập nhật từ GitHub Releases trong màn hình Plugin của WordPress. Để cài tự động, bật tự động cập nhật cho TN Writing trên từng website.
+
+= 1.7.0 =
+* Tự tìm bài đã đăng và gắn tối đa ba liên kết trong nội dung khi danh sách liên kết thủ công để trống.
+
+= 1.6.0 =
+* Xếp lịch theo danh sách từ khóa, mỗi ngày một bài theo giờ website. Chèn liên kết nội bộ từ các cặp cụm từ và URL.
+
+= 1.5.0 =
+* Lên lịch riêng theo ngày giờ website cho từng bài. Khi đến hạn, hàng đợi tự tạo và duyệt dàn ý rồi viết từng mục thành bản nháp.
+
+= 1.4.0 =
+* Sau một lần duyệt, AI viết và lưu từng mục. Mỗi mục sử dụng một lượt API. Khi thử lại, hàng đợi tiếp tục từ mục chưa lưu.
 
 = 1.3.2 =
 * Nhận phản hồi theo luồng SSE cho Claude qua Nghimmo và dùng thời gian chờ riêng cho dàn ý và bài viết. Hàng đợi hiển thị khi hết lượt gọi API trong ngày.

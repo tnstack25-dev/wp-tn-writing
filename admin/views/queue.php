@@ -73,12 +73,44 @@ $active_page = self::PAGE;
 								<textarea id="tnw-references" name="reference_text" rows="4" maxlength="20000" aria-describedby="tnw-references-help"></textarea>
 								<p class="description" id="tnw-references-help"><?php esc_html_e( 'Dán đoạn trích và URL nguồn. Plugin gửi yêu cầu và tư liệu đến nhà cung cấp đã chọn.', 'tn-writing' ); ?></p>
 							</div>
+							<div class="tnw-field tnw-full">
+								<label for="tnw-links">Liên kết nội bộ</label>
+								<textarea id="tnw-links" name="internal_links" rows="3" placeholder="Cụm từ | /duong-dan/"></textarea>
+								<p class="description">Để trống để tự tìm bài đã đăng và chèn tối đa 3 liên kết phù hợp. Nếu muốn chọn đích cụ thể, nhập mỗi dòng một liên kết.</p>
+							</div>
 						</div>
 						<div class="tnw-actions">
 							<button name="tnw_mode" value="scheduled" type="submit" class="button"><?php esc_html_e( 'Lên lịch tạo dàn ý', 'tn-writing' ); ?></button>
 						</div>
 					</details>
+					<details class="tnw-composer-details">
+						<summary><?php esc_html_e( 'Lên lịch viết bài tự động', 'tn-writing' ); ?></summary>
+						<div class="tnw-field">
+							<label for="tnw-scheduled-at"><?php printf( esc_html__( 'Ngày giờ bắt đầu (%s)', 'tn-writing' ), esc_html( wp_timezone_string() ) ); ?></label>
+							<input id="tnw-scheduled-at" type="datetime-local" name="scheduled_at">
+						</div>
+						<button name="tnw_mode" value="auto_article" type="submit" class="button button-primary"><?php esc_html_e( 'Lên lịch viết bài', 'tn-writing' ); ?></button>
+					</details>
 				</form>
+				<details class="tnw-composer-details">
+					<summary>Lên lịch hàng loạt</summary>
+					<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+						<input type="hidden" name="action" value="tnw_batch">
+						<?php wp_nonce_field( 'tnw_batch' ); ?>
+						<div class="tnw-fields">
+							<div class="tnw-field tnw-full"><label for="tnw-keywords">Danh sách từ khóa · mỗi dòng một bài</label><textarea id="tnw-keywords" name="keywords" rows="6" required></textarea></div>
+							<div class="tnw-field"><label for="tnw-first-date">Ngày bắt đầu</label><input id="tnw-first-date" type="date" name="start_date" required></div>
+							<div class="tnw-field"><label for="tnw-write-time">Giờ viết (<?php echo esc_html( wp_timezone_string() ); ?>)</label><input id="tnw-write-time" type="time" name="write_time" required></div>
+							<div class="tnw-field"><label for="tnw-batch-provider">Nhà cung cấp AI</label>
+								<select id="tnw-batch-provider" name="provider"><?php foreach ( $providers as $id => $provider ) : ?>
+									<option value="<?php echo esc_attr( $id ); ?>" <?php selected( $settings['provider'], $id ); ?>><?php echo esc_html( $provider['label'] ); ?></option>
+								<?php endforeach; ?></select></div>
+							<div class="tnw-field tnw-full"><label for="tnw-batch-links">Liên kết nội bộ dùng cho các bài trong danh sách</label><textarea id="tnw-batch-links" name="internal_links" rows="3" placeholder="Cụm từ | /duong-dan/"></textarea>
+							<p class="description">Để trống để mỗi bài tự tìm liên kết nội bộ theo chủ đề riêng. Chỉ nhập khi muốn dùng chung đích liên kết cho cả lô.</p></div>
+						</div>
+						<button type="submit" class="button button-primary">Xếp lịch mỗi ngày một bài</button>
+					</form>
+				</details>
 			</section>
 			<div class="tnw-workspace-preview" data-tnw-preview
 				data-id="<?php echo esc_attr( $state['id'] ?? 0 ); ?>"

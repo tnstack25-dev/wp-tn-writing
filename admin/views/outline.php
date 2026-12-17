@@ -21,6 +21,9 @@ $label = self::job_label( $job, $labels );
 			<span class="tnw-status tnw-status--<?php echo esc_attr( sanitize_key( $job->status ) ); ?>"><?php echo esc_html( $label ); ?></span>
 		</div>
 
+		<?php if ( 'article' === $job->stage && 'done' !== $job->status ) : ?>
+			<p><?php printf( esc_html__( 'Đã lưu %1$d/%2$d mục trong dàn ý.', 'tn-writing' ), count( json_decode( $job->sections ?? '[]', true ) ?: array() ), count( Queue::section_plan( $job->outline ) ) ); ?></p>
+		<?php endif; ?>
 		<?php if ( $job->error ) : ?>
 			<p class="tnw-job-error"><?php echo esc_html( $job->error ); ?></p>
 		<?php endif; ?>
