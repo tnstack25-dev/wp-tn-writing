@@ -15,10 +15,15 @@ jobs:
     env:
       RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ env.RELEASE_TAG }}
-          persist-credentials: false
+      - name: Extract tagged source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/tarball/$RELEASE_TAG" > "$RUNNER_TEMP/source.tar.gz"
+          tar -xzf "$RUNNER_TEMP/source.tar.gz" --strip-components=1
       - name: Build installable ZIP from the release tag
         shell: bash
         run: |
@@ -36,4 +41,11 @@ jobs:
       - name: Attach package to release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/tn-writing.zip" --repo "$GITHUB_REPOSITORY" --clobber
+        run: |
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -Fxq tn-writing.zip; then
+            gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern tn-writing.zip --dir "$RUNNER_TEMP/published"
+            unzip -q "$RUNNER_TEMP/published/tn-writing.zip" -d "$RUNNER_TEMP/published"
+            diff -qr "$RUNNER_TEMP/package/tn-writing" "$RUNNER_TEMP/published/tn-writing"
+          else
+            gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/tn-writing.zip" --repo "$GITHUB_REPOSITORY"
+          fi
