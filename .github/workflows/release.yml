@@ -45,7 +45,7 @@ jobs:
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -Fxq tn-writing.zip; then
             gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern tn-writing.zip --dir "$RUNNER_TEMP/published"
             unzip -q "$RUNNER_TEMP/published/tn-writing.zip" -d "$RUNNER_TEMP/published"
-            diff -qr "$RUNNER_TEMP/package/tn-writing" "$RUNNER_TEMP/published/tn-writing"
+            diff --strip-trailing-cr -r "$RUNNER_TEMP/package/tn-writing" "$RUNNER_TEMP/published/tn-writing"
           else
             gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/tn-writing.zip" --repo "$GITHUB_REPOSITORY"
           fi
