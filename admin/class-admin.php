@@ -11,6 +11,7 @@ final class Admin {
 
 	private static $page_hooks = array();
 	private static $queue_hook = '';
+	private static $settings_hook = '';
 
 	public static function register(): void {
 		add_action( 'admin_menu', array( self::class, 'menu' ) );
@@ -18,6 +19,7 @@ final class Admin {
 		add_action( 'admin_init', array( Settings::class, 'register' ) );
 		add_action( 'admin_post_tnw_enqueue', array( self::class, 'enqueue' ) );
 		add_action( 'admin_post_tnw_batch', array( self::class, 'enqueue_batch' ) );
+		add_action( 'admin_post_tnw_manage_schedule', array( self::class, 'manage_schedule' ) );
 		add_action( 'admin_post_tnw_change_job', array( self::class, 'change_job' ) );
 		add_action( 'admin_post_tnw_review_outline', array( self::class, 'review_outline' ) );
 		add_action( 'wp_ajax_tnw_enqueue', array( self::class, 'enqueue' ) );
@@ -25,6 +27,8 @@ final class Admin {
 		add_action( 'wp_ajax_tnw_change_job', array( self::class, 'change_job' ) );
 		add_action( 'wp_ajax_tnw_workspace_status', array( self::class, 'workspace_status' ) );
 		add_action( 'wp_ajax_tnw_run_requested', array( self::class, 'run_requested' ) );
+		add_action( 'wp_ajax_tnw_test_api', array( self::class, 'test_api' ) );
+		add_action( 'wp_ajax_tnw_update_key', array( self::class, 'update_key' ) );
 		add_action( 'admin_post_tnw_test_api', array( self::class, 'test_api' ) );
 		add_action( 'admin_post_tnw_update_key', array( self::class, 'update_key' ) );
 		add_action( 'add_meta_boxes_post', array( self::class, 'add_review_box' ) );
@@ -35,6 +39,7 @@ final class Admin {
 		self::$queue_hook = $queue_hook;
 		add_submenu_page( self::PAGE, __( 'Hàng đợi bài viết', 'tn-writing' ), __( 'Hàng đợi', 'tn-writing' ), self::CAPABILITY, self::PAGE, array( self::class, 'queue_page' ) );
 		$settings_hook = add_submenu_page( self::PAGE, __( 'Cài đặt TN Writing', 'tn-writing' ), __( 'Cài đặt', 'tn-writing' ), 'manage_options', self::SETTINGS_PAGE, array( self::class, 'settings_page' ) );
+		self::$settings_hook = $settings_hook;
 		foreach ( array( $queue_hook, $settings_hook ) as $hook ) {
 			if ( $hook ) {
 				self::$page_hooks[] = $hook;
@@ -50,6 +55,10 @@ final class Admin {
 		if ( self::$queue_hook === $hook ) {
 			$path = dirname( __DIR__ ) . '/assets/queue.js';
 			wp_enqueue_script( 'tn-writing-queue', plugins_url( 'assets/queue.js', dirname( __DIR__ ) . '/tn-writing.php' ), array(), (string) filemtime( $path ), true );
+		}
+		if ( self::$settings_hook === $hook ) {
+			$path = dirname( __DIR__ ) . '/assets/settings.js';
+			wp_enqueue_script( 'tn-writing-settings', plugins_url( 'assets/settings.js', dirname( __DIR__ ) . '/tn-writing.php' ), array(), (string) filemtime( $path ), true );
 		}
 	}
 
@@ -78,6 +87,7 @@ final class Admin {
 			'awaiting_review' => __( 'Chờ duyệt dàn ý', 'tn-writing' ),
 			'done'            => __( 'Đã tạo bản nháp', 'tn-writing' ),
 			'failed'          => __( 'Lỗi', 'tn-writing' ),
+			'cancelled'       => __( 'Đã hủy', 'tn-writing' ),
 		);
 	}
 
@@ -98,6 +108,9 @@ final class Admin {
 	}
 
 	private static function job_label( object $job, array $labels ): string {
+		if ( 'queued' === $job->status && ! empty( $job->scheduled_at ) && ! Settings::get()['enabled'] ) {
+			return __( 'Lịch tạm dừng', 'tn-writing' );
+		}
 		if ( Queue::is_backing_off( $job ) ) {
 			return __( 'Chờ thử lại', 'tn-writing' );
 		}
@@ -113,8 +126,8 @@ final class Admin {
 		$daily_limit = null === $job->result && Queue::daily_limit_reached( $settings );
 		return array(
 			'id'      => (int) $job->id,
-			'version' => hash( 'sha256', serialize( array( $job->id, $job->stage, $job->status, $job->requested, $job->revision, $job->updated_at, $job->error, $job->post_id, $start, $backoff, $daily_limit ) ) ),
-			'poll'    => 'running' === $job->status || ( 'queued' === $job->status && ( $job->requested || $settings['enabled'] ) ),
+			'version' => hash( 'sha256', serialize( array( $job->id, $job->stage, $job->status, $job->requested, $job->revision, $job->updated_at, $job->error, $job->post_id, $settings['enabled'], $start, $backoff, $daily_limit ) ) ),
+			'poll'    => 'running' === $job->status || ( 'queued' === $job->status && ( $settings['enabled'] || ( $job->requested && empty( $job->scheduled_at ) ) ) ),
 			'start'   => $start,
 			'delay'   => 'queued' === $job->status && ! $start ? 5000 : 2000,
 			'workerTimeout' => ( Provider_Client::timeout_for( $job->provider, $job->stage ) + 20 ) * 1000,
@@ -182,6 +195,27 @@ final class Admin {
 		require __DIR__ . '/views/settings.php';
 	}
 
+	public static function manage_schedule(): void {
+		self::require_capability( self::CAPABILITY );
+		check_admin_referer( 'tnw_manage_schedule' );
+		$ids = wp_parse_id_list( (array) ( $_POST['jobs'] ?? array() ) );
+		$mode = sanitize_key( $_POST['schedule_action'] ?? '' );
+		$result = new \WP_Error( 'tnw_selection', __( 'Chọn một bài để dời lịch hoặc chọn các bài cần hủy.', 'tn-writing' ) );
+		$message = '';
+		if ( 'move' === $mode && 1 === count( $ids ) ) {
+			$result = Queue::reschedule( $ids[0], self::author_scope(), sanitize_text_field( wp_unslash( $_POST['new_time'] ?? '' ) ) );
+			$message = __( 'Đã dời lịch viết bài.', 'tn-writing' );
+		} elseif ( 'cancel' === $mode && $ids ) {
+			$count = 0;
+			foreach ( $ids as $id ) {
+				$count += (int) Queue::cancel( $id, self::author_scope() );
+			}
+			$message = sprintf( __( 'Đã hủy %1$d/%2$d bài đã chọn.', 'tn-writing' ), $count, count( $ids ) );
+			$result = $count ? true : new \WP_Error( 'tnw_changed', __( 'Các bài đã đổi trạng thái hoặc bạn không có quyền hủy.', 'tn-writing' ) );
+		}
+		self::redirect_with_notice( self::PAGE, $result, $message, array( 'paged' => max( 1, absint( $_POST['paged'] ?? 1 ) ) ) );
+	}
+
 	public static function enqueue_batch(): void {
 		self::require_capability( self::CAPABILITY );
 		check_admin_referer( 'tnw_batch' );
@@ -221,7 +255,9 @@ final class Admin {
 		$mode = sanitize_key( wp_unslash( $_POST['job_mode'] ?? '' ) );
 		check_admin_referer( 'tnw_job_' . $id . '_' . $mode );
 		$result = false;
-		if ( 'retry' === $mode ) {
+		if ( 'cancel' === $mode ) {
+			$result = Queue::cancel( $id, self::author_scope() );
+		} elseif ( 'retry' === $mode ) {
 			$result = Queue::retry( $id, self::author_scope() );
 		} elseif ( 'now' === $mode ) {
 			$result = Queue::request_now( $id, self::author_scope() );
@@ -229,7 +265,8 @@ final class Admin {
 		if ( ! $result ) {
 			$result = new \WP_Error( 'tnw_job', __( 'Lượt tạo bài đã đổi trạng thái hoặc bạn không có quyền xử lý.', 'tn-writing' ) );
 		}
-		self::redirect_with_notice( self::PAGE, $result, __( 'Đã yêu cầu xử lý lượt tạo bài.', 'tn-writing' ), array( 'tnw_job' => $id ) );
+		$message = 'cancel' === $mode ? __( 'Đã hủy lượt viết bài.', 'tn-writing' ) : __( 'Đã yêu cầu xử lý lượt tạo bài.', 'tn-writing' );
+		self::redirect_with_notice( self::PAGE, $result, $message, array( 'tnw_job' => $id ) );
 	}
 
 	public static function test_api(): void {
@@ -241,7 +278,8 @@ final class Admin {
 		self::redirect_with_notice(
 			self::SETTINGS_PAGE,
 			$result,
-			sprintf( __( 'Đã kết nối và nhận phản hồi đúng định dạng từ %s.', 'tn-writing' ), $provider['label'] ?? '' )
+			sprintf( __( 'Đã kết nối và nhận phản hồi đúng định dạng từ %s.', 'tn-writing' ), $provider['label'] ?? '' ),
+			array( 'tnw_provider' => $id )
 		);
 	}
 
@@ -250,17 +288,18 @@ final class Admin {
 		$id = sanitize_key( wp_unslash( $_POST['provider'] ?? '' ) );
 		check_admin_referer( 'tnw_update_key_' . $id );
 		$mode = $_POST['key_mode'] ?? '';
+		$args = array( 'tnw_provider' => $id );
 
 		if ( 'remove' === $mode ) {
-			self::redirect_with_notice( self::SETTINGS_PAGE, Credentials::remove( $id ), __( 'Đã xóa khóa API.', 'tn-writing' ) );
+			self::redirect_with_notice( self::SETTINGS_PAGE, Credentials::remove( $id ), __( 'Đã xóa khóa API.', 'tn-writing' ), $args );
 		}
 		if ( 'save' !== $mode ) {
-			self::redirect_with_notice( self::SETTINGS_PAGE, new \WP_Error( 'tnw_key_action', __( 'Thao tác với khóa API không hợp lệ.', 'tn-writing' ) ), '' );
+			self::redirect_with_notice( self::SETTINGS_PAGE, new \WP_Error( 'tnw_key_action', __( 'Thao tác với khóa API không hợp lệ.', 'tn-writing' ) ), '', $args );
 		}
 
 		$value = $_POST['api_key'] ?? '';
 		$result = Credentials::save( $id, is_string( $value ) ? wp_unslash( $value ) : '' );
-		self::redirect_with_notice( self::SETTINGS_PAGE, $result, __( 'Đã lưu khóa API.', 'tn-writing' ) );
+		self::redirect_with_notice( self::SETTINGS_PAGE, $result, __( 'Đã lưu khóa API.', 'tn-writing' ), $args );
 	}
 
 	public static function add_review_box( \WP_Post $post ): void {
@@ -294,6 +333,9 @@ final class Admin {
 		if ( wp_doing_ajax() ) {
 			if ( is_wp_error( $result ) ) {
 				wp_send_json_error( array( 'message' => $result->get_error_message() ), 400 );
+			}
+			if ( self::SETTINGS_PAGE === $page ) {
+				wp_send_json_success( array( 'message' => $success ) );
 			}
 			self::send_workspace( (int) ( $args['tnw_job'] ?? 0 ), $success );
 		}

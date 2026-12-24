@@ -16,7 +16,7 @@ final class Settings {
 		);
 	}
 
-	private static function defaults(): array {
+	public static function defaults(): array {
 		return array(
 			'provider' => 'nghimmo',
 			'models'   => array_map( static function ( array $provider ): string {
@@ -25,7 +25,7 @@ final class Settings {
 			'language' => 'Tiếng Việt',
 			'voice'    => 'Rõ ràng, chuyên nghiệp, phù hợp độc giả Việt Nam.',
 			'words'    => 800,
-			'daily'    => 3,
+			'daily'    => 12,
 			'enabled'  => 0,
 			'start'    => '08:00',
 		);

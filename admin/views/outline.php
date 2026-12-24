@@ -22,7 +22,7 @@ $label = self::job_label( $job, $labels );
 		</div>
 
 		<?php if ( 'article' === $job->stage && 'done' !== $job->status ) : ?>
-			<p><?php printf( esc_html__( 'Đã lưu %1$d/%2$d mục trong dàn ý.', 'tn-writing' ), count( json_decode( $job->sections ?? '[]', true ) ?: array() ), count( Queue::section_plan( $job->outline ) ) ); ?></p>
+			<p><?php printf( esc_html__( 'Đã lưu %1$d/%2$d phần viết.', 'tn-writing' ), count( json_decode( $job->sections ?? '[]', true ) ?: array() ), count( Queue::section_plan( $job->outline, json_decode( $job->writing_settings ?? '{}', true )['completed_before_upgrade'] ?? 0 ) ) ); ?></p>
 		<?php endif; ?>
 		<?php if ( $job->error ) : ?>
 			<p class="tnw-job-error"><?php echo esc_html( $job->error ); ?></p>
@@ -40,6 +40,7 @@ $label = self::job_label( $job, $labels );
 					</div>
 					<div class="tnw-field tnw-full">
 						<label for="tnw-outline"><?php esc_html_e( 'Dàn ý', 'tn-writing' ); ?></label>
+						<p class="description"><?php printf( esc_html__( 'Dàn ý hiện đã lưu cần %1$d lượt viết. Các mục liền nhau được gom thành tối đa %2$d phần, chưa tính thử lại.', 'tn-writing' ), count( Queue::section_plan( $job->outline ) ), Queue::MAX_SECTIONS ); ?></p>
 						<textarea id="tnw-outline" name="outline" rows="12" maxlength="30000" required><?php echo esc_textarea( $job->outline ); ?></textarea>
 					</div>
 					<div class="tnw-field tnw-full">
@@ -59,6 +60,8 @@ $label = self::job_label( $job, $labels );
 				<a class="button button-primary" href="<?php echo esc_url( $edit_link ); ?>"><?php esc_html_e( 'Mở bài viết', 'tn-writing' ); ?></a>
 			<?php elseif ( 'failed' === $job->status ) : ?>
 				<?php self::job_button( (int) $job->id, 'retry', __( 'Thử lại', 'tn-writing' ) ); ?>
+			<?php elseif ( 'queued' === $job->status && ! empty( $job->scheduled_at ) && ! Settings::get()['enabled'] ) : ?>
+				<p><?php esc_html_e( 'Bài hẹn giờ sẽ tiếp tục khi bật lại xử lý theo lịch và đến hạn.', 'tn-writing' ); ?></p>
 			<?php elseif ( Queue::is_backing_off( $job ) ) : ?>
 				<p class="description"><?php echo esc_html( sprintf(
 					__( 'Dự kiến thử lại lúc %s theo giờ website.', 'tn-writing' ),

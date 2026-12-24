@@ -93,7 +93,14 @@
 		if (typeof data.queue === 'string') {
 			const table = queue.querySelector('.tnw-table-wrap');
 			const previousScroll = table?.scrollLeft || 0;
+			const checked = new Set(Array.from(queue.querySelectorAll('[name="jobs[]"]:checked'), item => item.value));
+			const scheduledTime = queue.querySelector('[name="new_time"]')?.value;
 			queue.innerHTML = data.queue;
+			for (const item of queue.querySelectorAll('[name="jobs[]"]')) {
+				item.checked = checked.has(item.value);
+			}
+			const dateField = queue.querySelector('[name="new_time"]');
+			if (dateField && scheduledTime) dateField.value = scheduledTime;
 			const updatedTable = queue.querySelector('.tnw-table-wrap');
 			if (updatedTable) {
 				updatedTable.scrollLeft = previousScroll;
@@ -271,3 +278,106 @@
 	startRequestedJob();
 	schedulePoll();
 })();
+
+(() => {
+	const keywords = document.querySelector('#tnw-keywords');
+	if (!keywords) return;
+	const form = keywords.form;
+	const preview = form.querySelector('#tnw-calendar-preview');
+	const confirm = form.querySelector('#tnw-confirm-calendar');
+	const date = form.elements.start_date;
+	const time = form.elements.write_time;
+	const modes = form.parentElement.querySelector('.tnw-mode-switch');
+	const nonce = form.elements._wpnonce;
+	const outlineNonce = nonce.value;
+	let scheduled = false;
+	modes.hidden = false;
+	function setMode(schedule) {
+		scheduled = schedule;
+		form.toggleAttribute('data-tnw-form', !schedule);
+		form.elements.namedItem('action').value = schedule ? 'tnw_batch' : 'tnw_enqueue';
+		nonce.value = schedule ? form.dataset.batchNonce : outlineNonce;
+		keywords.name = schedule ? 'keywords' : 'keyword';
+		keywords.rows = schedule ? 4 : 1;
+		if (schedule) keywords.removeAttribute('maxlength');
+		else keywords.maxLength = 200;
+		form.querySelector('#tnw-keyword-label').textContent = schedule ? 'Từ khóa · mỗi dòng một bài' : 'Từ khóa chính';
+		form.querySelector('[data-schedule-fields]').hidden = !schedule;
+		form.querySelectorAll('[data-outline-only]').forEach(el => {
+			el.hidden = schedule;
+			(el.matches('button') ? el : el.querySelector('button')).disabled = schedule;
+		});
+		for (const field of [date, time]) {
+			field.disabled = !schedule;
+			field.required = schedule;
+		}
+		confirm.hidden = !schedule;
+		modes.querySelectorAll('button').forEach(button => {
+			button.setAttribute('aria-pressed', String((button.dataset.compose === 'schedule') === schedule));
+		});
+		render();
+	}
+	modes.addEventListener('click', event => {
+		const button = event.target.closest('[data-compose]');
+		if (button) setMode(button.dataset.compose === 'schedule');
+	});
+	const labels = ['Lên', 'Xuống', 'Bỏ dòng'];
+	const lines = () => keywords.value.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+
+	function render() {
+		const rows = lines();
+		keywords.setCustomValidity(!scheduled && (rows.length > 1 || keywords.value.length > 200)
+			? 'Nhập một từ khóa tối đa 200 ký tự, hoặc chọn Hẹn lịch viết cho danh sách.' : '');
+		const day = new Date(date.value + 'T00:00:00Z');
+		const ready = scheduled && rows.length > 0 && Number.isFinite(day.getTime()) && time.value !== '';
+		confirm.disabled = !ready;
+		preview.hidden = !ready;
+		const body = preview.querySelector('tbody');
+		body.replaceChildren();
+		if (!ready) return;
+		rows.forEach((keyword, index) => {
+			const row = body.insertRow();
+			row.insertCell().textContent = day.toLocaleDateString('vi-VN', { timeZone: 'UTC' }) + ' ' + time.value;
+			row.insertCell().textContent = keyword;
+			const actions = row.insertCell();
+			labels.forEach((label, action) => {
+				const button = document.createElement('button');
+				button.type = 'button';
+				button.className = 'button button-small';
+				button.textContent = label;
+				button.setAttribute('aria-label', label + ' · ' + keyword);
+				button.disabled = (action === 0 && index === 0) || (action === 1 && index === rows.length - 1);
+				button.onclick = () => {
+					if (action === 2) rows.splice(index, 1);
+					else {
+						const target = index + (action === 0 ? -1 : 1);
+						[rows[index], rows[target]] = [rows[target], rows[index]];
+					}
+					keywords.value = rows.join('\n');
+					render();
+				};
+				actions.append(button, ' ');
+			});
+			day.setUTCDate(day.getUTCDate() + 1);
+		});
+	}
+	form.addEventListener('input', render);
+	form.addEventListener('submit', event => {
+		if (!scheduled) return;
+		if (confirm.disabled) event.preventDefault();
+		else confirm.disabled = true;
+	});
+	form.addEventListener('reset', () => window.setTimeout(() => setMode(scheduled), 0));
+	window.addEventListener('pageshow', render);
+	render();
+})();
+
+document.querySelectorAll('[data-tnw-hint]').forEach(button => {
+	button.addEventListener('click', () => {
+		const brief = document.getElementById('tnw-brief');
+		if (!brief.value.includes(button.dataset.tnwHint)) {
+			brief.value = [brief.value.trim(), button.dataset.tnwHint].filter(Boolean).join('\n');
+		}
+		brief.focus();
+	});
+});

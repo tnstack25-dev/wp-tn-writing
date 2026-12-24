@@ -12,7 +12,8 @@ final class Queue {
 	private const INTERVAL = 'tnw_five_minutes';
 	private const USAGE = 'tnw_daily_usage';
 	private const SCHEMA_OPTION = 'tnw_queue_schema';
-	private const SCHEMA_VERSION = '5';
+	private const SCHEMA_VERSION = '6';
+	public const MAX_SECTIONS = 8;
 
 	private static function table(): string {
 		global $wpdb;
@@ -76,13 +77,14 @@ final class Queue {
 			updated_at datetime NOT NULL,
 			result longtext NULL,
 			sections longtext NULL,
+			writing_settings longtext NULL,
 			error text NULL,
 			PRIMARY KEY  (id),
 			KEY queue (status,requested,available_at,id)
 		) {$collation};" );
 		$required = array( 'scheduled_at', 'sections', 'search_intent', 'editor_prompt', 'outline_seed', 'outline_title', 'outline', 'stage', 'revision', 'approved_at', 'approved_by' );
 		$columns = $wpdb->get_col( "SHOW COLUMNS FROM {$table}" );
-		if ( array_diff( array_merge( $required, array( 'internal_links' ) ), $columns ) ) {
+		if ( array_diff( array_merge( $required, array( 'internal_links', 'writing_settings' ) ), $columns ) ) {
 			return false;
 		}
 		// An older job with a saved article can still finish without another API call.
@@ -100,6 +102,17 @@ final class Queue {
 		wp_clear_scheduled_hook( self::WAKE_HOOK );
 		wp_unschedule_hook( self::RETRY_HOOK );
 		wp_unschedule_hook( self::SCHEDULE_HOOK );
+	}
+
+	private static function snapshot( string $provider, int $completed = 0 ): string {
+		$settings = Settings::get();
+		return wp_json_encode( array(
+			'models'   => array( $provider => $settings['models'][ $provider ] ),
+			'voice'    => $settings['voice'],
+			'language' => $settings['language'],
+			'words'    => $settings['words'],
+			'completed_before_upgrade' => $completed,
+		), JSON_UNESCAPED_UNICODE );
 	}
 
 	public static function enqueue( array $input, int $author, bool $requested ) {
@@ -154,6 +167,7 @@ final class Queue {
 			'category_id'    => $category,
 			'author_id'      => $author,
 			'provider'       => $provider,
+			'writing_settings' => self::snapshot( $provider ),
 			'stage'          => 'outline',
 			'requested'      => (int) $requested,
 			'scheduled_at'   => $scheduled,
@@ -196,8 +210,21 @@ final class Queue {
 		if ( ! self::maybe_upgrade() ) {
 			return new \WP_Error( 'tnw_database', __( 'Không thể cập nhật bảng hàng đợi.', 'tn-writing' ) );
 		}
+		$snapshot = self::snapshot( $provider );
 		$rows = array();
 		$times = array();
+		$category = absint( $input['category_id'] ?? 0 );
+		if ( $category && ! term_exists( $category, 'category' ) ) {
+			return new \WP_Error( 'tnw_category', __( 'Chuyên mục không hợp lệ.', 'tn-writing' ) );
+		}
+		$details = array();
+		foreach ( array( 'topic' => 300, 'brief' => 12000, 'reference_text' => 20000, 'editor_prompt' => 12000, 'search_intent' => 500, 'outline_seed' => 30000 ) as $field => $limit ) {
+			$details[ $field ] = in_array( $field, array( 'topic', 'search_intent' ), true )
+				? sanitize_text_field( $input[ $field ] ?? '' ) : sanitize_textarea_field( $input[ $field ] ?? '' );
+			if ( mb_strlen( $details[ $field ] ) > $limit ) {
+				return new \WP_Error( 'tnw_brief_length', __( 'Một trường trong brief vượt quá độ dài cho phép.', 'tn-writing' ) );
+			}
+		}
 		$now = gmdate( 'Y-m-d H:i:s' );
 		foreach ( $keywords as $offset => $keyword ) {
 			$day = $date->modify( '+' . $offset . ' days' );
@@ -206,12 +233,13 @@ final class Queue {
 			}
 			$times[] = $day->getTimestamp();
 			$utc = gmdate( 'Y-m-d H:i:s', $day->getTimestamp() );
-			$rows[] = $wpdb->prepare( "(%s,%s,%s,'','',%d,%s,'outline',1,%s,%s,%s,%s)",
-				wp_generate_uuid4(), $keyword, $keyword, $author, $provider, $utc, $utc, $now, wp_json_encode( $links ) );
+			$rows[] = $wpdb->prepare( "(%s,%s,%s,%s,%s,%d,%s,'outline',1,%s,%s,%s,%s,%d,%s,%s,%s,%s)",
+				wp_generate_uuid4(), '' === $details['topic'] ? $keyword : $details['topic'], $keyword, $details['brief'], $details['reference_text'],
+				$author, $provider, $utc, $utc, $now, wp_json_encode( $links ), $category, $details['editor_prompt'], $details['search_intent'], $details['outline_seed'], $snapshot );
 		}
 		// Insert the entire calendar together so a rejected row cannot leave a partial batch.
 		$table = self::table();
-		if ( false === $wpdb->query( "INSERT INTO {$table} (token,topic,keyword,brief,reference_text,author_id,provider,stage,requested,scheduled_at,available_at,updated_at,internal_links) VALUES " . implode( ',', $rows ) ) ) {
+		if ( false === $wpdb->query( "INSERT INTO {$table} (token,topic,keyword,brief,reference_text,author_id,provider,stage,requested,scheduled_at,available_at,updated_at,internal_links,category_id,editor_prompt,search_intent,outline_seed,writing_settings) VALUES " . implode( ',', $rows ) ) ) {
 			return new \WP_Error( 'tnw_database', __( 'Không thể lưu lịch viết hàng loạt.', 'tn-writing' ) );
 		}
 		foreach ( $times as $time ) {
@@ -235,6 +263,56 @@ final class Queue {
 
 	public static function is_backing_off( object $job ): bool {
 		return 'queued' === $job->status && ! empty( $job->error ) && $job->available_at > gmdate( 'Y-m-d H:i:s' );
+	}
+
+	public static function reschedule( int $id, int $author, string $value ) {
+		global $wpdb;
+		$date = preg_match( '/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/D', $value )
+			? \DateTimeImmutable::createFromFormat( '!Y-m-d\TH:i', $value, wp_timezone() ) : false;
+		if ( ! $date || $date->format( 'Y-m-d\TH:i' ) !== $value || $date->getTimestamp() <= time() ) {
+			return new \WP_Error( 'tnw_date', __( 'Chọn ngày giờ mới trong tương lai theo giờ website.', 'tn-writing' ) );
+		}
+		$job = self::find( $id, $author );
+		if ( ! $job || ! $job->scheduled_at || 'queued' !== $job->status || 'outline' !== $job->stage || $job->attempts || null !== $job->result ) {
+			return new \WP_Error( 'tnw_started', __( 'Chỉ có thể dời lịch bài chưa bắt đầu tạo dàn ý.', 'tn-writing' ) );
+		}
+		$utc = gmdate( 'Y-m-d H:i:s', $date->getTimestamp() );
+		$where = array( 'id' => $id, 'status' => 'queued', 'stage' => 'outline', 'attempts' => 0, 'scheduled_at' => $job->scheduled_at, 'result' => null );
+		if ( $author ) {
+			$where['author_id'] = $author;
+		}
+		if ( 1 !== $wpdb->update( self::table(), array( 'scheduled_at' => $utc, 'available_at' => $utc, 'updated_at' => gmdate( 'Y-m-d H:i:s' ) ), $where ) ) {
+			return new \WP_Error( 'tnw_changed', __( 'Lịch chưa thay đổi. Hãy kiểm tra lại thời điểm và trạng thái bài.', 'tn-writing' ) );
+		}
+		wp_unschedule_event( strtotime( $job->scheduled_at . ' UTC' ), self::SCHEDULE_HOOK, array( $id ) );
+		wp_schedule_single_event( $date->getTimestamp(), self::SCHEDULE_HOOK, array( $id ) );
+		return true;
+	}
+
+	public static function can_cancel( object $job ): bool {
+		return ! $job->post_id && empty( $job->has_result ) && null === ( $job->result ?? null )
+			&& in_array( $job->status, array( 'queued', 'running', 'awaiting_review', 'failed' ), true );
+	}
+
+	public static function cancel( int $id, int $author ): bool {
+		global $wpdb;
+		$job = self::find( $id, $author );
+		if ( ! $job || ! self::can_cancel( $job ) ) {
+			return false;
+		}
+		// Once the final result is saved the worker may already be inserting the draft.
+		$table = self::table();
+		$changed = $wpdb->query( $wpdb->prepare(
+			"UPDATE {$table} SET status = 'cancelled', requested = 0, error = NULL, updated_at = %s
+			 WHERE id = %d AND (%d = 0 OR author_id = %d) AND post_id = 0 AND result IS NULL
+			 AND status IN ('queued', 'running', 'awaiting_review', 'failed')",
+			gmdate( 'Y-m-d H:i:s' ), $id, $author, $author
+		) );
+		if ( 1 === $changed ) {
+			wp_clear_scheduled_hook( self::SCHEDULE_HOOK, array( $id ) );
+			wp_clear_scheduled_hook( self::RETRY_HOOK, array( $id ) );
+		}
+		return 1 === $changed;
 	}
 
 	public static function retry( int $id, int $author ): bool {
@@ -301,7 +379,7 @@ final class Queue {
 	}
 
 	public static function can_start_requested( object $job, array $settings ): bool {
-		if ( ! $job->requested ) {
+		if ( ! $job->requested || ( ! empty( $job->scheduled_at ) && ! $settings['enabled'] ) ) {
 			return false;
 		}
 		if ( 'running' === $job->status ) {
@@ -414,6 +492,7 @@ final class Queue {
 			     ELSE %s
 			   END
 			 )))
+			 AND (scheduled_at IS NULL OR %d = 1)
 			 AND (requested = 1 OR %d = 1)
 			 AND (%d = 0 OR (id = %d AND requested = 1))
 			 AND (result IS NOT NULL OR %d < %d OR status = 'running')
@@ -422,6 +501,7 @@ final class Queue {
 			self::stale_cutoff( 'nghimmo', 'outline' ),
 			self::stale_cutoff( 'nghimmo', 'article' ),
 			self::stale_cutoff( '', '' ),
+			(int) $settings['enabled'],
 			(int) $auto,
 			$requested_id,
 			$requested_id,
@@ -443,7 +523,7 @@ final class Queue {
 			$job->attempts = 0;
 			$claim += array( 'stage' => 'outline', 'attempts' => 0 );
 		}
-		if ( ! self::update( (int) $job->id, $claim ) ) {
+		if ( ! self::update( (int) $job->id, $claim, $job->status, array( 'available_at' => $job->available_at ) ) ) {
 			return;
 		}
 
@@ -456,7 +536,7 @@ final class Queue {
 				self::fail( $job, new \WP_Error( 'tnw_approval', __( 'Cần có dàn ý đã duyệt trước khi viết bài.', 'tn-writing' ) ) );
 				return;
 			}
-			$result = self::load_result( $job, $settings, $today, $used, $lock );
+			$result = self::load_result( $job, $today, $used, $lock );
 			if ( null === $result ) {
 				return;
 			}
@@ -493,7 +573,24 @@ final class Queue {
 		}
 	}
 
-	public static function section_plan( string $outline ): array {
+	public static function section_plan( string $outline, int $completed = 0 ): array {
+		$parts = self::split_outline( $outline );
+		if ( count( $parts ) <= self::MAX_SECTIONS ) {
+			return $parts;
+		}
+		// Keep checkpoints from the previous version aligned with the original outline.
+		$plan = array_slice( $parts, 0, $completed );
+		$remaining = count( $parts ) - $completed;
+		$groups = min( $remaining, max( 1, self::MAX_SECTIONS - $completed ) );
+		for ( $i = 0; $i < $groups; ++$i ) {
+			$start = intdiv( $remaining * $i, $groups );
+			$end = intdiv( $remaining * ( $i + 1 ), $groups );
+			$plan[] = implode( "\n", array_slice( $parts, $completed + $start, $end - $start ) );
+		}
+		return $plan;
+	}
+
+	private static function split_outline( string $outline ): array {
 		$outline = trim( $outline );
 		foreach ( array( '/^(?=[ \t]*##[ \t]+)/m', '/^(?=[ \t]*#{1,3}[ \t]+)/m', '/^(?=(?:\d+[.)]|[-*])[ \t]+)/m' ) as $separator ) {
 			if ( preg_match( $separator, $outline ) ) {
@@ -503,7 +600,7 @@ final class Queue {
 		return preg_split( '/\s*\n\s*/', $outline, -1, PREG_SPLIT_NO_EMPTY );
 	}
 
-	private static function load_result( object $job, array $settings, string $today, int $used, string $lock ) {
+	private static function load_result( object $job, string $today, int $used, string $lock ) {
 		global $wpdb;
 		if ( null !== $job->result ) {
 			$saved = json_decode( $job->result, true );
@@ -515,6 +612,26 @@ final class Queue {
 		if ( '' === Credentials::get( $job->provider ) ) {
 			return new \WP_Error( 'tnw_key', __( 'Khóa API cho nhà cung cấp đã chọn chưa được cấu hình.', 'tn-writing' ) );
 		}
+		$sections = json_decode( $job->sections ?? '[]', true );
+		if ( ! is_array( $sections ) ) {
+			return new \WP_Error( 'tnw_sections', __( 'Không thể đọc tiến độ các mục đã lưu.', 'tn-writing' ) );
+		}
+		if ( null === $job->writing_settings ) {
+			$job->writing_settings = self::snapshot( $job->provider, count( $sections ) );
+			if ( ! self::update( (int) $job->id, array( 'writing_settings' => $job->writing_settings ) ) ) {
+				return new \WP_Error( 'tnw_snapshot', __( 'Không thể lưu cấu hình bài viết.', 'tn-writing' ) );
+			}
+		}
+		$settings = json_decode( $job->writing_settings, true );
+		if ( ! isset( $settings['models'][ $job->provider ], $settings['voice'], $settings['words'], $settings['language'] ) ) {
+			return new \WP_Error( 'tnw_snapshot', __( 'Không thể đọc cấu hình bài viết.', 'tn-writing' ) );
+		}
+		if ( 'article' === $job->stage ) {
+			$plan = self::section_plan( $job->outline, $settings['completed_before_upgrade'] ?? 0 );
+			if ( ! isset( $plan[ count( $sections ) ] ) ) {
+				return new \WP_Error( 'tnw_sections', __( 'Không thể đọc tiến độ các mục đã lưu.', 'tn-writing' ) );
+			}
+		}
 		++$job->attempts;
 		if ( ! update_option( self::USAGE, array( 'date' => $today, 'count' => $used + 1 ), false )
 			|| ! self::update( (int) $job->id, array( 'attempts' => $job->attempts ) ) ) {
@@ -522,12 +639,7 @@ final class Queue {
 		}
 
 		if ( 'article' === $job->stage ) {
-			$plan = self::section_plan( $job->outline );
-			$sections = json_decode( $job->sections ?? '[]', true );
-			if ( ! is_array( $sections ) || ! isset( $plan[ count( $sections ) ] ) ) {
-				return new \WP_Error( 'tnw_sections', __( 'Không thể đọc tiến độ các mục đã lưu.', 'tn-writing' ) );
-			}
-			$result = Provider_Client::section( $job, $settings, $plan[ count( $sections ) ], count( $plan ) );
+			$result = Provider_Client::section( $job, $settings, $plan, $sections );
 		} else {
 			$result = Provider_Client::outline( $job, $settings );
 		}
@@ -625,9 +737,16 @@ final class Queue {
 		}
 	}
 
-	private static function update( int $id, array $fields ): bool {
+	private static function update( int $id, array $fields, string $expected = 'running', array $where = array() ): bool {
 		global $wpdb;
 		$fields['updated_at'] = gmdate( 'Y-m-d H:i:s' );
-		return false !== $wpdb->update( self::table(), $fields, array( 'id' => $id ) );
+		$changed = $wpdb->update( self::table(), $fields, array( 'id' => $id, 'status' => $expected ) + $where );
+		if ( 0 === $changed ) {
+			// An unchanged recovery claim is valid, but a cancelled worker must stop.
+			$table = self::table();
+			return $expected === ( $fields['status'] ?? $expected )
+				&& $expected === $wpdb->get_var( $wpdb->prepare( "SELECT status FROM {$table} WHERE id = %d", $id ) );
+		}
+		return false !== $changed;
 	}
 }

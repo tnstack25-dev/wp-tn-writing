@@ -4,7 +4,7 @@
  * Description: Tạo bài viết theo chủ đề bằng OpenAI, Claude hoặc Gemini.
  * Author: TN Stack
  * Author URI: https://tnstack.com/
- * Version: 1.8.0
+ * Version: 1.9.0
  * Update URI: https://github.com/tnstack25-dev/wp-tn-writing
  * Requires at least: 6.2
  * Requires PHP: 7.4

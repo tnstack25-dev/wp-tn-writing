@@ -28,10 +28,19 @@ defined( 'ABSPATH' ) || exit;
 				<p><?php esc_html_e( 'Hàng đợi chưa có chủ đề.', 'tn-writing' ); ?></p>
 			</div>
 		<?php else : ?>
+			<form id="tnw-manage-schedule" method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+				<input type="hidden" name="action" value="tnw_manage_schedule">
+				<input type="hidden" name="paged" value="<?php echo esc_attr( $page ); ?>">
+				<?php wp_nonce_field( 'tnw_manage_schedule' ); ?>
+				<label>Ngày giờ mới (<?php echo esc_html( wp_timezone_string() ); ?>) <input type="datetime-local" name="new_time"></label>
+				<button class="button" name="schedule_action" value="move">Dời lịch một bài đã chọn</button>
+				<button class="button" name="schedule_action" value="cancel">Hủy các bài đã chọn</button>
+			</form>
 			<div class="tnw-table-wrap" role="region" tabindex="0" aria-labelledby="tnw-queue-heading">
 				<table class="widefat tnw-table" aria-labelledby="tnw-queue-heading">
 					<thead>
 						<tr>
+							<th scope="col">Chọn</th>
 							<th scope="col"><?php esc_html_e( 'Chủ đề', 'tn-writing' ); ?></th>
 							<th scope="col"><?php esc_html_e( 'Nhà cung cấp', 'tn-writing' ); ?></th>
 							<th scope="col"><?php esc_html_e( 'Trạng thái', 'tn-writing' ); ?></th>
@@ -42,6 +51,9 @@ defined( 'ABSPATH' ) || exit;
 					<tbody>
 						<?php foreach ( $jobs as $job ) : ?>
 							<tr<?php if ( $selected === (int) $job->id ) : ?> class="tnw-selected-job"<?php endif; ?>>
+								<td><?php if ( $job->scheduled_at && Queue::can_cancel( $job ) ) : ?>
+									<input type="checkbox" form="tnw-manage-schedule" name="jobs[]" value="<?php echo esc_attr( $job->id ); ?>" aria-label="<?php echo esc_attr( 'Chọn ' . $job->topic ); ?>">
+								<?php endif; ?></td>
 								<th scope="row"><?php echo esc_html( $job->topic ); ?>
 									<?php if ( $job->scheduled_at ) : ?>
 										<p class="description"><?php printf( esc_html__( 'Lịch viết tự động · %s', 'tn-writing' ), esc_html( get_date_from_gmt( $job->scheduled_at, get_option( 'date_format' ) . ' H:i' ) ) ); ?></p>
@@ -75,8 +87,11 @@ defined( 'ABSPATH' ) || exit;
 										<?php self::job_button( (int) $job->id, 'retry', __( 'Thử lại ngay', 'tn-writing' ) ); ?>
 									<?php elseif ( 'queued' === $job->status && ! $job->requested ) : ?>
 										<?php self::job_button( (int) $job->id, 'now', __( 'Tạo ngay', 'tn-writing' ) ); ?>
-									<?php elseif ( 'legacy' !== $job->stage && 'done' !== $job->status ) : ?>
+									<?php elseif ( 'legacy' !== $job->stage && ! in_array( $job->status, array( 'done', 'cancelled' ), true ) ) : ?>
 										<a data-tnw-job="<?php echo esc_attr( $job->id ); ?>" href="<?php echo esc_url( self::job_url( (int) $job->id, $page ) ); ?>"><?php esc_html_e( 'Xem tiến độ', 'tn-writing' ); ?></a>
+									<?php endif; ?>
+									<?php if ( Queue::can_cancel( $job ) ) : ?>
+										<?php self::job_button( (int) $job->id, 'cancel', __( 'Hủy lượt viết', 'tn-writing' ) ); ?>
 									<?php endif; ?>
 								</td>
 							</tr>
